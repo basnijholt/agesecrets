@@ -9,10 +9,7 @@ Set up a personal key, encrypt an API token and a config file, then review a cha
 ## Install agesecrets
 
 - **PyPI:** `uv tool install agesecrets` (requires `age` ≥ 1.3 and Git).
-- **Nix:** Try `nix run github:basnijholt/agesecrets -- --help`, or install with `nix profile install github:basnijholt/agesecrets`. The Nix package supplies `age` and a Git fallback.
 - **Local checkout:** Run `scripts/agesecrets` (requires `uv`, `age` ≥ 1.3, and Git).
-
-If using `nix run`, replace `agesecrets` in each command with `nix run github:basnijholt/agesecrets --`.
 
 ## Create a personal key
 
