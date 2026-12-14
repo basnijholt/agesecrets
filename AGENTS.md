@@ -250,13 +250,18 @@ For structured commands, stdout is one object:
 
 `exec`/`shell` propagate child exit status (including `128 + signal`), or return `125` on setup failure. `decrypt`, `diff`, `git`, `exec`, and `shell` reject `--json`.
 
+## Documentation
+
+Keep `README.md` a short introduction. Edit the guides in `docs/` directly, outside generated blocks. `just docs` regenerates the CLI reference from `--help` and the shared sections of Configuration and Security from `docs/design.md`, then builds the site.
+
 ## Verify changes
 
 Use age ≥ 1.3 (including `age-inspect`), Nix, Git, `ssh-keygen`, and `uv`. On Linux, `nix shell nixpkgs#age` provides the age tools; on macOS, verify on a machine on AC power. Tests isolate `HOME`, `TMPDIR`, `XDG_RUNTIME_DIR`, Git configuration, and `PATH`. The stdlib PTY harness drives the real passphrase UI on both platforms. It never consults real keys or runs real 1Password.
 
 ```sh
 unset VIRTUAL_ENV
-uv sync --group dev
+uv sync --locked --group dev --group docs
+just docs
 uv run pytest -vv --cov=agesecrets --cov-report=term-missing
 uv run ruff check .
 uv run ruff format --check .
