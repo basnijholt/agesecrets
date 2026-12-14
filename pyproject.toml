@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=77.0.3"]
+requires = ["setuptools>=77.0.3", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "agesecrets"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Unlock-once post-quantum agenix CLI for humans and agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -49,6 +49,11 @@ docs = ["markdown-code-runner>=2.7", "markdown-gfm-admonition", "zensical"]
 
 [tool.setuptools.package-data]
 agesecrets = ["py.typed"]
+
+[tool.setuptools_scm]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.ruff]
 target-version = "py311"

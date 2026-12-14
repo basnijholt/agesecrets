@@ -22,7 +22,7 @@ Use `agesecrets COMMAND --help` for examples and flags. `init`, `edit`, `set`, `
 
 ## Install secrets on one host
 
-This feature is available on `main`, not yet in the PyPI release. Use the [local checkout or Nix instructions](getting-started.md#install-agesecrets).
+[Install agesecrets](getting-started.md#install-agesecrets) 0.3.0 or later wherever you manage or install these secrets.
 
 In `secrets.toml`, add a host recipient and opt in **per file** with `path`. Re-encrypt existing secrets with `rekey` after changing recipients. Nothing is installed automatically.
 

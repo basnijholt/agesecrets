@@ -3,10 +3,13 @@ import os
 import re
 import tarfile
 from argparse import Namespace
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 
+from agesecrets import __version__
+from agesecrets.cli import main
 from agesecrets.config import load_config
 from agesecrets.errors import AgesecretsError
 from tests.support import LAUNCHER, Repo, envelope
@@ -611,6 +614,14 @@ def test_op_get_passes_document_after_end_of_options(repo: Repo) -> None:
         envelope(repo.cli("check", "--json", *args), "check", 0)
         assert calls.read_bytes() == b"get\n"
         calls.unlink()
+
+
+def test_version_matches_installed_metadata(capsys: pytest.CaptureFixture[str]) -> None:
+    assert __version__ == version("agesecrets")
+    with pytest.raises(SystemExit) as exc:
+        main(["--no-input", "--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out == f"agesecrets {__version__}\n"
 
 
 def test_release_actions_are_pinned_to_full_shas() -> None:

@@ -148,7 +148,7 @@ agesecrets --no-input set app/token \
 
 **[Existing agenix rules](https://basnijholt.github.io/agesecrets/getting-started/).** Keep `secrets.nix` or `agenix-rules.nix` if you use Nix. TOML works without Nix.
 
-**[Install on one host](https://basnijholt.github.io/agesecrets/commands/#install-secrets-on-one-host).** Use `main` on both machines. PyPI 0.2.0 doesn't support install rules.
+**[Install on one host](https://basnijholt.github.io/agesecrets/commands/#install-secrets-on-one-host).** Use agesecrets 0.3.0 or later on both machines.
 
 Add `path = ".config/app/token"` to the token rule. On the laptop, preview as the destination user with the owner-only plaintext host key:
 
