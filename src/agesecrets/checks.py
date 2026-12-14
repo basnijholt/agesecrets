@@ -49,7 +49,8 @@ class FileStatus:
     reason: str | None = None
 
 
-def _header_issue(rule: "Rule", *, require_pq: bool, check_shape: bool) -> str | None:
+def header_issue(rule: "Rule", *, require_pq: bool, check_shape: bool) -> str | None:
+    """Check a ciphertext header against public policy, optionally including rule shape."""
     try:
         if not rule.path.is_file():
             raise ValueError
@@ -72,7 +73,7 @@ def inspect_file(rule: "Rule", lock: "Manifest", *, require_pq: bool) -> FileSta
     """Classify a file by its observable shape and optional manifest entry."""
     if not rule.path.exists():
         return FileStatus(rule.name, "missing")
-    if issue := _header_issue(rule, require_pq=require_pq, check_shape=True):
+    if issue := header_issue(rule, require_pq=require_pq, check_shape=True):
         return FileStatus(rule.name, "stale", issue)
     return _lock_status(rule, lock)
 
@@ -271,7 +272,7 @@ def ciphertext_findings(rules: "Iterable[Rule]", *, require_pq: bool) -> list[Ch
     return [
         CheckFinding(issue, _HEADER_FINDINGS[issue], rule.name)
         for rule in rules
-        if rule.path.exists() and (issue := _header_issue(rule, require_pq=True, check_shape=False))
+        if rule.path.exists() and (issue := header_issue(rule, require_pq=True, check_shape=False))
     ]
 
 

@@ -30,7 +30,7 @@ _FLAGS = {
     "-h",
 }
 _ALIASES = {"list": "status", "verify": "check"}
-_STRUCTURED = {"init", "edit", "set", "rekey", "status", "check", "doctor"}
+_STRUCTURED = {"init", "edit", "set", "rekey", "install", "status", "check", "doctor"}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -44,18 +44,30 @@ class _Parser(argparse.ArgumentParser):
         )
 
 
-def _globals() -> _Parser:
+_INSTALL_OPTIONS = {"repo", "rules", "identity", "no_input", "no_op", "require_pq", "json"}
+
+
+def _globals(*, install: bool = False) -> _Parser:
     parser = _Parser(add_help=False, argument_default=argparse.SUPPRESS)
     for flag, help_text in (
         ("--repo", "start discovery from this directory instead of cwd"),
-        ("--rules", "explicit rules file (.nix or .toml)"),
-        ("--identity", "explicit plaintext or passphrase-encrypted identity"),
+        (
+            "--rules",
+            "explicit TOML rules file" if install else "explicit rules file (.nix or .toml)",
+        ),
+        (
+            "--identity",
+            "explicit owner-only plaintext host identity (not with --sudo)"
+            if install
+            else "explicit plaintext or passphrase-encrypted identity",
+        ),
         ("--recipient", "personal recipient file, relative to the repository"),
         ("--locked-key", "personal encrypted backup, relative to the repository"),
         ("--op-document", "1Password document title or ID"),
         ("--op-timeout", "1Password command timeout in seconds (default: 30)"),
     ):
-        parser.add_argument(flag, help=help_text)
+        if not install or flag[2:].replace("-", "_") in _INSTALL_OPTIONS:
+            parser.add_argument(flag, help=help_text)
     for flag, help_text in (
         ("--json", "emit one versioned JSON result"),
         ("--no-input", "never attempt interactive authentication"),
@@ -65,7 +77,8 @@ def _globals() -> _Parser:
         ("--skip-empty-recipients", "skip blank recipient entries on writes"),
         ("--require-pq", "require PQ recipients (default)"),
     ):
-        parser.add_argument(flag, action="store_true", help=help_text)
+        if not install or flag[2:].replace("-", "_") in _INSTALL_OPTIONS:
+            parser.add_argument(flag, action="store_true", help=help_text)
     parser.add_argument(
         "--no-require-pq",
         action="store_false",
@@ -81,7 +94,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="agesecrets",
         parents=[common],
         allow_abbrev=False,
-        description="Unlock once. Manage post-quantum agenix secrets with age and Git.",
+        description="Unlock once. Manage post-quantum TOML or agenix secrets with age and Git.",
         epilog=(
             "Examples: agesecrets status --json · agesecrets set app/token --stdin · "
             "agesecrets edit a b"
@@ -94,7 +107,7 @@ def _parser() -> argparse.ArgumentParser:
         return subs.add_parser(
             name,
             aliases=list(aliases),
-            parents=[common],
+            parents=[_globals(install=True) if name == "install" else common],
             allow_abbrev=False,
             help=description,
             description=description,
@@ -153,7 +166,16 @@ def _parser() -> argparse.ArgumentParser:
         "--stale-only", action="store_true", help="rekey only files with detected drift"
     )
 
-    for item in (init, edit, writer, rekey):
+    install = sub(
+        "install",
+        "Install matching TOML secrets as persistent files under your home directory.",
+        "agesecrets install --dry-run · agesecrets install --identity ./host.key",
+    )
+    install.add_argument(
+        "--sudo", action="store_true", help="use sudo only for age with /etc/age/host-pq.key"
+    )
+
+    for item in (init, edit, writer, rekey, install):
         item.add_argument(
             "--dry-run", action="store_true", help="plan changes without mutating files"
         )
@@ -241,6 +263,14 @@ def parse_args(prefix: list[str], child: list[str]) -> argparse.Namespace:
     args = _parser().parse_args(prefix)
     args.command = _ALIASES.get(args.command, args.command)
     args.json = getattr(args, "json", False)
+    if args.command == "install" and (
+        vars(args).keys() - _INSTALL_OPTIONS - {"command", "sudo", "dry_run"}
+        or (args.sudo and hasattr(args, "identity"))
+        or sum(arg.partition("=")[0] == "--identity" for arg in prefix) > 1
+    ):
+        raise AgesecretsError(
+            "arguments", "Incompatible install options. See install --help.", ExitCode.USAGE
+        )
     if args.command in {"decrypt", "diff", "git", "exec", "shell"} and args.json:
         raise AgesecretsError(
             "json_stream",

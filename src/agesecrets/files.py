@@ -4,7 +4,7 @@ import errno
 import os
 import stat
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -87,10 +87,11 @@ def write_new_file(path: Path, data: bytes) -> None:
         stream.flush()
         os.fsync(stream.fileno())
         os.link(stream.name, path)
-    _sync_directory(path.parent)
+    sync_directory(path.parent)
 
 
-def _sync_directory(directory: Path) -> None:
+def sync_directory(directory: Path) -> None:
+    """Sync published directory entries where supported."""
     try:
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -102,6 +103,22 @@ def _sync_directory(directory: Path) -> None:
             raise
 
 
+@contextmanager
+def staged_file(path: Path, data: bytes, mode: int) -> "Generator[Path, None, None]":
+    """Yield a synced sibling for atomic publication, removing it on failure."""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".agesecrets-")
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        yield temp
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def replace_files(files: "Mapping[Path, bytes]") -> None:
     """Stage all outputs in their destination directories, then replace per file."""
     check_target_conflicts(files)
@@ -111,21 +128,11 @@ def replace_files(files: "Mapping[Path, bytes]") -> None:
     mask = os.umask(0o777)
     os.umask(mask)
     mode = 0o666 & ~mask
-    try:
+    with ExitStack() as stack:
         for path, data in files.items():
             path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                dir=path.parent, prefix=".agesecrets-", delete=False
-            ) as stream:
-                staged[path] = Path(stream.name)
-                stream.write(data)
-                stream.flush()
-                os.fchmod(stream.fileno(), mode)
-                os.fsync(stream.fileno())
+            staged[path] = stack.enter_context(staged_file(path, data, mode))
         for path, temp in staged.items():
             temp.replace(path)
         for directory in {path.parent for path in staged}:
-            _sync_directory(directory)
-    finally:
-        for temp in staged.values():
-            temp.unlink(missing_ok=True)
+            sync_directory(directory)

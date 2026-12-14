@@ -17,6 +17,7 @@ icon: lucide/terminal
 | `set NAME --stdin` | 0 | Encrypt bytes using only public keys. Also supports files and batches. |
 | `edit NAME [NAME ...]` | 1 | Edit files with `$VISUAL` / `$EDITOR`. `vi`, Vim, and Neovim start without user config or persistent history; other editors get a warning. `--no-diff` suppresses the final decrypted diff. |
 | `rekey [NAME ...]` | 1 | Rotate existing ciphertexts to their current rules and report recipient changes per file. `--stale-only` limits writes to detected drift and warns about skipped unverified ciphertexts. |
+| `install` | 0 personal | Install only opted-in TOML secrets for one host as persistent plaintext under your home directory. |
 | `decrypt NAME --stdout` or `decrypt NAME -o FILE` | 1 | Explicitly release plaintext. File output must be new, is owner-only, and cannot target a managed ciphertext. |
 | `diff [GIT_ARGS...]` / `git [GIT_ARGS...]` | 0–1 | Decrypted textconv only for `diff` or `git diff/log/show/blame/grep`. Decrypted diffs reject `--output`. Other Git commands, including `commit -v`, do not unlock. No textconv cache. |
 | `status` / `list` | 0 | Inspect public shape and optional lockfile drift. |
@@ -24,7 +25,34 @@ icon: lucide/terminal
 | `doctor` | 0 | Diagnose dependencies, Git config, rules, recipients, and ciphertext headers. Warns when no lockfile is present at the repository root. |
 | `exec -- CMD [ARGS...]` / `shell` | 1 | Reuse an unlocked identity in a command tree or an interactive shell. |
 
-Use `agesecrets COMMAND --help` for examples and flags. `init`, `edit`, `set`, and `rekey` support `--dry-run`. Targets accept exact rule paths, the `secrets/NAME.age` shortcut, or a unique suffix. Rule paths are relative to the rules file.
+Use `agesecrets COMMAND --help` for examples and flags. `init`, `edit`, `set`, `rekey`, and `install` support `--dry-run`. Targets accept exact rule paths, the `secrets/NAME.age` shortcut, or a unique suffix. Rule paths are relative to the rules file.
+
+### Install secrets on one host
+
+In `secrets.toml`, add a host recipient and opt in **per file** with `path`. Re-encrypt existing secrets with `rekey` after changing recipients. Nothing is installed automatically.
+
+```toml
+[groups]
+laptop = [{ file = "recipients/laptop.txt" }]
+
+[files."secrets/app/token.age"]
+recipients = ["laptop", { file = "recipients/personal.txt" }]
+path = ".config/app/token"
+
+[files."secrets/app/state.age"]
+recipients = ["laptop"]
+path = ".config/app/state"
+preserve = true
+```
+
+```sh
+agesecrets install --identity /path/to/host.key --dry-run
+agesecrets install --identity /path/to/host.key --no-input --json
+```
+
+Run as the destination user, **never as root**. `--identity` takes one owner-only plaintext host key. Use its real path, without symlinks in any component. Without it, selection uses the regular file `/etc/age/host-pq.pub` (not a symlink) and decryption uses `/etc/age/host-pq.key`. Only explicit `--sudo` can elevate age for that fixed system key; never combine it with `--identity`. Installation ignores personal identities, backups and 1Password.
+
+Paths are relative to home, not the checkout. `mode` defaults to `"0400"`; `"0500"` and `"0600"` are also allowed. `preserve = true` seeds a file only when absent and enforces `0600` without replacing existing contents. It cannot be combined with `public_key`. An optional `public_key = "public/ssh/app.pub"` copies that public file to `path` plus `.pub` with mode `0644`. **Review all paths in a trusted checkout:** ordinary files are replaced, plaintext persists, and removing a rule never deletes installed files.
 
 ## Automation
 

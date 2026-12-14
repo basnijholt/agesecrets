@@ -54,18 +54,20 @@ usage: agesecrets [-h] [--repo REPO] [--rules RULES] [--identity IDENTITY]
                   [--no-input] [--no-op] [--op-over-ssh] [--write-lock]
                   [--skip-empty-recipients] [--require-pq] [--no-require-pq]
                   [--version]
-                  {init,edit,set,rekey,decrypt,status,list,check,verify,doctor,diff,git,exec,shell} ...
+                  {init,edit,set,rekey,install,decrypt,status,list,check,verify,doctor,diff,git,exec,shell} ...
 
-Unlock once. Manage post-quantum agenix secrets with age and Git.
+Unlock once. Manage post-quantum TOML or agenix secrets with age and Git.
 
 positional arguments:
-  {init,edit,set,rekey,decrypt,status,list,check,verify,doctor,diff,git,exec,shell}
+  {init,edit,set,rekey,install,decrypt,status,list,check,verify,doctor,diff,git,exec,shell}
     init                Generate or import a PQ identity and create its passphrase
                         backup.
     edit                Edit one or more secrets after a single unlock.
     set                 Encrypt secrets without unlocking an identity.
     rekey               Re-encrypt existing secrets to their current rules after one
                         unlock.
+    install             Install matching TOML secrets as persistent files under your
+                        home directory.
     decrypt             Decrypt one secret to an explicit destination.
     status (list)       Inspect ciphertext shape and optional lockfile without
                         unlocking.
@@ -290,6 +292,31 @@ options:
 
 Examples: agesecrets rekey --all · agesecrets rekey --stale-only · agesecrets rekey
 app/token
+```
+
+## `agesecrets install`
+
+```text
+usage: agesecrets install [-h] [--repo REPO] [--rules RULES] [--identity IDENTITY]
+                          [--json] [--no-input] [--no-op] [--require-pq]
+                          [--no-require-pq] [--sudo] [--dry-run]
+
+Install matching TOML secrets as persistent files under your home directory.
+
+options:
+  -h, --help           show this help message and exit
+  --repo REPO          start discovery from this directory instead of cwd
+  --rules RULES        explicit TOML rules file
+  --identity IDENTITY  explicit owner-only plaintext host identity (not with --sudo)
+  --json               emit one versioned JSON result
+  --no-input           never attempt interactive authentication
+  --no-op              do not use the 1Password CLI
+  --require-pq         require PQ recipients (default)
+  --no-require-pq      allow classical-only rules
+  --sudo               use sudo only for age with /etc/age/host-pq.key
+  --dry-run            plan changes without mutating files
+
+Examples: agesecrets install --dry-run · agesecrets install --identity ./host.key
 ```
 
 ## `agesecrets decrypt`

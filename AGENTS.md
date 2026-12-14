@@ -1,6 +1,6 @@
 # Working on or with agesecrets
 
-agesecrets is a zero-runtime-dependency Python 3.11+ tool for PQ-first repositories with agenix or TOML rules. Let Nix evaluate agenix rules, `tomllib` parse TOML rules, and age handle cryptography. Unlock once per command; only commands that need an identity may unlock. Keep changes local unless the maintainer separately authorizes publication.
+agesecrets is a zero-runtime-dependency Python 3.11+ tool for PQ-first repositories with TOML or agenix rules. Let Nix evaluate agenix rules, `tomllib` parse TOML rules, and age handle cryptography. Unlock once per command; only commands that need an identity may unlock. Keep changes local unless the maintainer separately authorizes publication.
 
 **Non-goals:** implementing age cryptography, persistent unlock caching, multi-file filesystem transactions, sandboxing arbitrary Nix/Git/editor/child code, proving every anonymous recipient can decrypt, and secure erasure.
 
@@ -8,7 +8,8 @@ agesecrets is a zero-runtime-dependency Python 3.11+ tool for PQ-first repositor
 
 - Use `set --stdin`, `--from-file`, `--entry`, or `--batch-json -` for unattended writes. Do not place plaintext in argv, JSON results, warnings, logs, patches, or fixtures derived from real secrets.
 - Use `--no-input` in agents. For a read, provide an authorized owner-only `--identity`; do not discover or read anyone's real keys, key backups, or 1Password contents as part of testing.
-- Only `decrypt --stdout`, `decrypt -o FILE`, explicit decrypted Git commands, interactive `edit`, and a trusted child process are intended plaintext sinks. Do not send their output to chat, a log collector, or an artifact.
+- Only explicit host `install`, `decrypt --stdout`, `decrypt -o FILE`, explicit decrypted Git commands, interactive `edit`, and a trusted child process are intended plaintext sinks. Do not send their output to chat, a log collector, or an artifact.
+- `install` writes persistent plaintext below home from trusted TOML rules only. Review the plan with `--dry-run`; use a disposable home and explicit plaintext host key for tests. Never run as root, invoke real sudo in tests, or use personal discovery for install. Only `--sudo` may elevate the fixed system age invocation with the fixed host key and ciphertext on stdin.
 - Never enable `diff.age.cachetextconv`, persist a textconv configuration, or create Git notes containing plaintext. Do not add plaintext hashes to manifests.
 - Nix evaluation is read-only and restricted to the rules directory for local paths, with outside URI fetching and IFD disabled. Still treat rules, Git configuration, tools in `PATH`, editors, and commands run via `exec`/`shell` as trusted. Do not run agesecrets against an untrusted checkout.
 - Keep `identity`, `op_over_ssh`, `skip_empty_recipients`, and `require_pq` in CLI flags, environment, or user config (`~/.config/agesecrets/config.toml` or an absolute `$XDG_CONFIG_HOME`). They are rejected in `.agesecrets.toml`, where `rules` also rejects absolute paths, traversal, and symlinks. Use `--rules`, `AGENIX_RULES`, or `AGESECRETS_RULES` to override discovery, not `RULES`.
@@ -45,6 +46,8 @@ agesecrets is a zero-runtime-dependency Python 3.11+ tool for PQ-first repositor
 | SSH connections default to one passphrase prompt instead of 1Password; overrides follow CLI > environment > user config, and `--no-op` still wins. | [`test_exec_1password_defaults_to_local_only`, `test_exec_ssh_1password_override_precedence`](tests/test_sessions.py) |
 | Init skips 1Password over SSH unless explicitly allowed. | [`test_init_ssh_1password_policy`](tests/test_sessions.py#L390) |
 | A timed-out op child process group is killed before falling back to the passphrase. | [`test_op_timeout_kills_entire_group_and_falls_back`](tests/test_sessions.py#L191) |
+| Install uses only matching opt-in TOML rules, preserves local seeds and validates all destinations before releasing plaintext. | [`test_install_selects_host_and_opt_in_only`, `test_install_overlap_depends_on_selected_host`, `test_install_concurrent_seed_creation`, `test_install_fails_before_writing_on_late_auth_failure`](tests/test_install.py) |
+| Install never selects ambient identities or implicitly elevates; sudo receives fixed argv and ciphertext on stdin. | [`test_install_default_does_not_use_ambient_keys_or_implicit_sudo`, `test_install_host_sudo_is_explicit_fixed_and_noninteractive`](tests/test_install.py) |
 | Decrypt requires an explicit destination and preserves the caller-owned owner-only identity. | [`test_decrypt_requires_an_explicit_destination_and_preserves_identity`](tests/test_sessions.py#L222) |
 | Decrypt file output refuses to clobber anything or write plaintext to an unwritten rule target. | [`test_decrypt_file_output_is_no_clobber_and_not_a_managed_path`](tests/test_sessions.py#L248) |
 | Key and directory permissions are private; live PID dirs survive, stale ones are reaped, and success, SIGINT, and SIGTERM clean up. | [`test_key_permissions_and_cleanup_on_success_sigint_and_sigterm`](tests/test_sessions.py#L270) |
@@ -84,7 +87,7 @@ agesecrets is a zero-runtime-dependency Python 3.11+ tool for PQ-first repositor
 
 ## Architecture
 
-`arguments` and `cli` own argv and errors; `config` and `rules` own discovery and preflight. `operations` and `checks` compose the `age`, `session`, `gitdiff`, `header`, `manifest`, and `files` adapters. `output` owns structured reporting. See [detailed design](docs/design.md) for rationale and trust boundaries.
+`arguments` and `cli` own argv and errors; `config` and `rules` own discovery and preflight. `operations` and `checks` compose the `age`, `session`, `gitdiff`, `header`, `manifest`, and `files` adapters. `install` handles host selection and per-file plaintext publication outside `KeySession`. `output` owns structured reporting. See [detailed design](docs/design.md) for rationale and trust boundaries.
 
 ```mermaid
 classDiagram
@@ -99,6 +102,7 @@ classDiagram
         +Path path
         +Recipient[] recipients
         +bool armor
+        +InstallTarget install
     }
     class KeySession {
         +identity Path

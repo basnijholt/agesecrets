@@ -5,7 +5,7 @@
 <h1 align="center">agesecrets</h1>
 
 <p align="center">
-  <b>Unlock once. Edit, rotate, or review a whole agenix repository.</b>
+  <b>Unlock once. Edit, rotate, or review a whole TOML or agenix repository.</b>
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <!-- SECTION:intro:START -->
-agesecrets manages `secrets.nix` / `agenix-rules.nix` or `secrets.toml` and the `.age` files they describe. It supports age's hybrid **ML-KEM-768 + X25519** (`age1pq1…`) and **ML-KEM-768 + P-256 tag** (`age1tagpq1…`) recipients. It uses Python 3.11+ and the standard library, with `age` ≥ 1.3 and Git as external tools. Nix is only needed for Nix rules. The 1Password CLI is optional.
+agesecrets manages `secrets.toml` or agenix (`secrets.nix` / `agenix-rules.nix`) rules and the `.age` files they describe. It supports age's hybrid **ML-KEM-768 + X25519** (`age1pq1…`) and **ML-KEM-768 + P-256 tag** (`age1tagpq1…`) recipients. It uses Python 3.11+ and the standard library, with `age` ≥ 1.3 and Git as external tools. Nix is only needed for Nix rules. The 1Password CLI is optional.
 <!-- SECTION:intro:END -->
 
 <!-- SECTION:quickstart:START -->
@@ -31,16 +31,7 @@ Run the commands below from a trusted Git checkout. If using `nix run`, replace 
 agesecrets init --no-op           # Pick and confirm a passphrase.
 ```
 
-For a new repo, start with a `secrets.nix` like this after `init`:
-
-```nix
-{
-  "secrets/app/token.age".publicKeys = [ (builtins.readFile ./recipients/personal.txt) ];
-  "secrets/app/config.age".publicKeys = [ (builtins.readFile ./recipients/personal.txt) ];
-}
-```
-
-Or use `secrets.toml` to manage the same files without Nix:
+For a new repository, start with `secrets.toml` after `init` (no Nix needed):
 
 ```toml
 [files."secrets/app/token.age"]
@@ -48,6 +39,15 @@ recipients = [{ file = "recipients/personal.txt" }]
 
 [files."secrets/app/config.age"]
 recipients = [{ file = "recipients/personal.txt" }]
+```
+
+Or keep using agenix rules in `secrets.nix`:
+
+```nix
+{
+  "secrets/app/token.age".publicKeys = [ (builtins.readFile ./recipients/personal.txt) ];
+  "secrets/app/config.age".publicKeys = [ (builtins.readFile ./recipients/personal.txt) ];
+}
 ```
 
 Then check the setup and write your first secrets:
@@ -67,7 +67,7 @@ flowchart LR
     K --> O[Optional 1Password document]
     B --> S[Temporary verified session]
     O --> S
-    P --> R[Nix or TOML rules]
+    P --> R[TOML or Nix rules]
     R --> C[Ciphertexts]
     S --> C
 ```
@@ -82,6 +82,7 @@ flowchart LR
 | `set NAME --stdin` | 0 | Encrypt bytes using only public keys. Also supports files and batches. |
 | `edit NAME [NAME ...]` | 1 | Edit files with `$VISUAL` / `$EDITOR`. `vi`, Vim, and Neovim start without user config or persistent history; other editors get a warning. `--no-diff` suppresses the final decrypted diff. |
 | `rekey [NAME ...]` | 1 | Rotate existing ciphertexts to their current rules and report recipient changes per file. `--stale-only` limits writes to detected drift and warns about skipped unverified ciphertexts. |
+| `install` | 0 personal | Install only opted-in TOML secrets for one host as persistent plaintext under your home directory. |
 | `decrypt NAME --stdout` or `decrypt NAME -o FILE` | 1 | Explicitly release plaintext. File output must be new, is owner-only, and cannot target a managed ciphertext. |
 | `diff [GIT_ARGS...]` / `git [GIT_ARGS...]` | 0–1 | Decrypted textconv only for `diff` or `git diff/log/show/blame/grep`. Decrypted diffs reject `--output`. Other Git commands, including `commit -v`, do not unlock. No textconv cache. |
 | `status` / `list` | 0 | Inspect public shape and optional lockfile drift. |
@@ -89,7 +90,34 @@ flowchart LR
 | `doctor` | 0 | Diagnose dependencies, Git config, rules, recipients, and ciphertext headers. Warns when no lockfile is present at the repository root. |
 | `exec -- CMD [ARGS...]` / `shell` | 1 | Reuse an unlocked identity in a command tree or an interactive shell. |
 
-Use `agesecrets COMMAND --help` for examples and flags. `init`, `edit`, `set`, and `rekey` support `--dry-run`. Targets accept exact rule paths, the `secrets/NAME.age` shortcut, or a unique suffix. Rule paths are relative to the rules file.
+Use `agesecrets COMMAND --help` for examples and flags. `init`, `edit`, `set`, `rekey`, and `install` support `--dry-run`. Targets accept exact rule paths, the `secrets/NAME.age` shortcut, or a unique suffix. Rule paths are relative to the rules file.
+
+### Install secrets on one host
+
+In `secrets.toml`, add a host recipient and opt in **per file** with `path`. Re-encrypt existing secrets with `rekey` after changing recipients. Nothing is installed automatically.
+
+```toml
+[groups]
+laptop = [{ file = "recipients/laptop.txt" }]
+
+[files."secrets/app/token.age"]
+recipients = ["laptop", { file = "recipients/personal.txt" }]
+path = ".config/app/token"
+
+[files."secrets/app/state.age"]
+recipients = ["laptop"]
+path = ".config/app/state"
+preserve = true
+```
+
+```sh
+agesecrets install --identity /path/to/host.key --dry-run
+agesecrets install --identity /path/to/host.key --no-input --json
+```
+
+Run as the destination user, **never as root**. `--identity` takes one owner-only plaintext host key. Use its real path, without symlinks in any component. Without it, selection uses the regular file `/etc/age/host-pq.pub` (not a symlink) and decryption uses `/etc/age/host-pq.key`. Only explicit `--sudo` can elevate age for that fixed system key; never combine it with `--identity`. Installation ignores personal identities, backups and 1Password.
+
+Paths are relative to home, not the checkout. `mode` defaults to `"0400"`; `"0500"` and `"0600"` are also allowed. `preserve = true` seeds a file only when absent and enforces `0600` without replacing existing contents. It cannot be combined with `public_key`. An optional `public_key = "public/ssh/app.pub"` copies that public file to `path` plus `.pub` with mode `0644`. **Review all paths in a trusted checkout:** ordinary files are replaced, plaintext persists, and removing a rule never deletes installed files.
 <!-- SECTION:commands:END -->
 
 <!-- SECTION:automation:START -->
@@ -110,7 +138,7 @@ Structured commands emit one versioned JSON envelope on stdout. Exit codes: **0*
 <!-- SECTION:discovery:START -->
 ### Discovery and drift
 
-A unique `keys/<name>-pq.key.age` (or `keys/<name>.key.age`) and `recipients/<name>.txt` pair requires no config. Otherwise, configure `recipient` and `locked_key` in `.agesecrets.toml`. Explicit identity wins over 1Password, which wins over the passphrase backup. `--repo` starts discovery from a directory other than cwd. See [configuration and trust boundaries](docs/design.md#configuration).
+A unique `keys/<name>-pq.key.age` (or `keys/<name>.key.age`) and `recipients/<name>.txt` pair requires no config. Otherwise, configure `recipient` and `locked_key` in `.agesecrets.toml`. For personal unlocks, explicit identity wins over 1Password, which wins over the passphrase backup. `--repo` starts discovery from a directory other than cwd. See [configuration and trust boundaries](docs/design.md#configuration).
 
 Settings resolve as CLI > environment > user config > repository config > defaults. Use `~/.config/agesecrets/config.toml` (or `$XDG_CONFIG_HOME/agesecrets/config.toml` for an absolute `XDG_CONFIG_HOME`) for `identity`, `op_over_ssh`, `skip_empty_recipients`, and `require_pq`; repository config cannot set them or point `rules` outside the checkout or through symlinks. The generic `RULES` environment variable is ignored.
 
@@ -127,6 +155,8 @@ Rules require PQ recipients by default. For intentionally classical-only rules, 
 ### Security boundaries
 
 Commit public recipients, rules, ciphertexts, and the optional lockfile. **Never commit plaintext keys or secrets.** Temporary keys and editor files live in a private session directory, preferably in `$XDG_RUNTIME_DIR`. Normal exit and catchable interruptions clean it up; later sessions reap dead sessions. This is not secure erasure. Nix evaluation is restricted, but still trust the checkout, Git config, editor, tools, and any child process you start. Decrypted output can be recorded by a terminal, pager, or caller; use it intentionally.
+
+`install` can replace files in your home directory, including executable or configuration files. Trust the rules, companions, home directory and other processes running as you. Installed plaintext is outside session cleanup and may be backed up.
 
 For multiple commands use `agesecrets exec -- …` or `agesecrets shell`. An authenticated 1Password CLI can also avoid passphrase prompts across invocations. There is no persistent unlocked-key cache.
 <!-- SECTION:security:END -->

@@ -256,6 +256,20 @@ def _identity_path(
     return _resolve_config_path(Path(value), user_dir=user_dir)
 
 
+def _op_timeout(timeout_value: object) -> float:
+    try:
+        if not isinstance(timeout_value, (int, float, str)) or isinstance(timeout_value, bool):
+            raise ValueError
+        timeout = float(timeout_value)
+        if not 0 < timeout < float("inf"):
+            raise ValueError
+    except (OverflowError, TypeError, ValueError):
+        raise AgesecretsError(
+            "config", "op_timeout must be a positive number.", ExitCode.USAGE
+        ) from None
+    return timeout
+
+
 def load_config(args: "Namespace") -> RepoConfig:
     """Apply CLI, environment, user config, repo config, then discovery and defaults."""
     start = _resolve_config_path(
@@ -279,34 +293,37 @@ def load_config(args: "Namespace") -> RepoConfig:
         value = os.getenv(f"AGESECRETS_{key.upper()}")
         return getattr(args, key, settings.get(key, default) if value is None else value)
 
-    def personal_path(key: str, fallback: Path | None) -> Path | None:
-        value = _text(option(key))
-        return safe_path(root, value) if value is not None else fallback
-
-    try:
-        timeout_value = option("op_timeout", default=30)
-        if not isinstance(timeout_value, (int, float, str)) or isinstance(timeout_value, bool):
-            raise ValueError
-        timeout = float(timeout_value)
-        if not 0 < timeout < float("inf"):
-            raise ValueError
-    except (OverflowError, TypeError, ValueError):
-        raise AgesecretsError(
-            "config", "op_timeout must be a positive number.", ExitCode.USAGE
-        ) from None
-    name, recipient, locked = _personal(root, _text(option("name")))
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
-        raise AgesecretsError("config", "Invalid personal key name.", ExitCode.USAGE)
-    cli_identity = getattr(args, "identity", None)
-    explicit_identity = (
-        cli_identity if cli_identity is not None else (os.getenv("AGESECRETS_IDENTITY") or None)
-    )
     rules, rules_source = _rules_paths(
         start,
         root,
         getattr(args, "rules", None) or os.getenv("AGENIX_RULES") or os.getenv("AGESECRETS_RULES"),
         user.get("rules"),
         repo.get("rules"),
+    )
+    if getattr(args, "command", None) == "install":
+        # No personal discovery or ambient identity, even inside an unlocked session.
+        identity = _text(getattr(args, "identity", None))
+        return RepoConfig(
+            start=start,
+            root=root,
+            rules=rules,
+            rules_source=rules_source,
+            identity=start / identity if identity else None,
+            no_input=_boolean(option("no_input", default=False)),
+            require_pq=_boolean(option("require_pq", default=True)),
+        )
+
+    def personal_path(key: str, fallback: Path | None) -> Path | None:
+        value = _text(option(key))
+        return safe_path(root, value) if value is not None else fallback
+
+    timeout = _op_timeout(option("op_timeout", default=30))
+    name, recipient, locked = _personal(root, _text(option("name")))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise AgesecretsError("config", "Invalid personal key name.", ExitCode.USAGE)
+    cli_identity = getattr(args, "identity", None)
+    explicit_identity = (
+        cli_identity if cli_identity is not None else (os.getenv("AGESECRETS_IDENTITY") or None)
     )
     document = _text(option("op_document", default="age-pq-key")) or "age-pq-key"
     if document.startswith("-"):

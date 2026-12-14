@@ -58,7 +58,24 @@ A string references a group, `{ file = "..." }` reads a regular UTF-8 file conta
 
 Ciphertext and recipient-file paths are relative to the directory of the selected rules filename, not the target directory if the rules file is a symlink. This applies to discovered TOML rules and to symlinks explicitly selected using the CLI, environment, or user config. Ciphertext and recipient-file paths still disallow parent traversal and symlinks.
 
-Unused groups are validated without being expanded. For a file rule, agesecrets visits a shared group at most twice: a third visit cannot add a recipient or change a finding. This keeps validation proportional to the group definitions without imposing a size limit on valid recipient lists.
+Unused groups are checked structurally without being expanded. `install` also validates the recipient text in every group, including unused groups, using the same cached file contents. For a file rule, agesecrets visits a shared group at most twice: a third visit cannot add a recipient or change a finding. This keeps validation proportional to the group definitions without imposing a size limit on valid recipient lists.
+
+### Host installation (TOML only)
+
+Only `install` uses the following optional file fields. The same parser validates their syntax for all commands. If Nix wins discovery, use `--rules secrets.toml` explicitly.
+
+| Field | Meaning |
+|---|---|
+| `path` | Opt in to installation at a canonical home-relative path such as `.config/app/key`. No `~`, absolute paths, `.` or `..` components, or symlinks. Without `path`, the other install fields are invalid. |
+| `mode` | A string: `"0400"` (default), `"0500"` or `"0600"`. |
+| `preserve` | Boolean, default `false`. `true` implies and requires `"0600"`. Seed only if absent. Keep locally edited or concurrently created contents and enforce `0600` after authentication. |
+| `public_key` | Rules-relative path under `public/` ending in `.pub`, for example `public/ssh/app.pub`. Its bytes are copied to `path` plus `.pub` as `0644`, not encrypted or used as a recipient. Check that the companion matches and is safe to publish. Incompatible with `preserve = true`: replacing only the companion could break a locally rotated key pair. |
+
+`install --identity FILE` derives a single recipient with `age-keygen -y` from an explicit owner-only plaintext age key. Use the real identity path: neither the file nor its ancestors may be symlinks. Without an explicit identity, `/etc/age/host-pq.pub` must be a regular file, not a symlink. Selection compares the normalized recipient to each path-bearing rule after group expansion. Two different hosts may use the same path; a host selecting both rules gets an error. No matches, invalid selected recipients (including blanks), missing ciphertexts, and header shape mismatches are errors. Installation never uses the personal session, even inside `exec` or `shell`.
+
+Installation compares existing destinations and the explicit identity by device and inode. It also checks destination names, public companions and their ancestors against each other, the identity, repository and rules directory using Unicode normalization and case folding. This deliberately rejects some distinct paths on case-sensitive filesystems, such as `token` and `Token`, even before either file exists.
+
+`--dry-run` checks the public plan without decryption, sudo or writes. It cannot prove authenticity or access to the system private key. The JSON `data` fields are `dry_run`, `files` (outputs to write or written, including companions) and `preserved` (seeds whose contents are kept). No filenames or decrypted bytes are reported.
 <!-- SECTION:configuration:END -->
 
 <!-- SECTION:trust:START -->
@@ -69,6 +86,10 @@ Unlock is lazy. `set`, `status`, `doctor`, and dry runs never unlock. 1Password 
 Session keys, init work files, and edit buffers go under a `0700` PID-tagged directory. `$XDG_RUNTIME_DIR` is preferred, with the platform temporary directory as fallback. Context exit, SIGINT unwinding, SIGTERM and SIGHUP trigger cleanup. Later sessions reap directories owned by the user whose recorded PID is dead, including edit and init residue. SIGKILL, system crashes, storage, swap, or backups are not secure-erasure scenarios. This is not protection from a compromised user account or machine.
 
 Writes validate rule names and reject path traversal, absolute rule targets, and symlinks. Public output files respect the process umask. Replacements sync staged files and, where supported, their parent directories. Files are replaced atomically **per destination**, not as one filesystem transaction. Rekey decrypts all selected files before encryption and replacement, preventing a failed decryption from leaving a partially rekeyed set. I/O failures or concurrent repository modifications during replacement are outside that guarantee. Restricted Nix evaluation is not a sandbox for untrusted checkouts: repository state, rules, Git settings/aliases, the editor, plugins, and spawned commands still need to be trusted. `decrypt -o` stages an owner-only temporary file beside the requested output and syncs it before hard-linking it into place. This publishes only complete files, never replaces an existing entry, and cannot target a managed path. Normal exit and catchable interruptions remove the temporary file; a crash or uncatchable signal may leave an owner-only `.agesecrets-*` file in that destination directory, outside the session reaper.
+
+`install` runs as the destination user and refuses root. For a trusted system-managed plaintext host key, the default is unprivileged age with `/etc/age/host-pq.key`. Only `install --sudo` uses `/run/current-system/sw/bin/age` with that fixed key and ciphertext on stdin. It validates once with `sudo -v` unless `--no-input` is set, then uses `sudo -n` for each decryption. Unattended use needs noninteractive authorization. Never enable sudo output logging for decryption. Repository settings cannot select privileged arguments. `--sudo` and `--identity` are mutually exclusive.
+
+Installation rejects overlapping destinations, writes into the repository, unsafe parents, symlinks, and existing non-regular, foreign-owned or hard-linked targets. It authenticates all selected ciphertexts in memory before staging files beside their destinations or repairing seed permissions. Publication is atomic per file, not across the set. A crash can leave temporary files. If killed while publishing a seed, the temporary name can remain as an extra hard link. Verify both names refer to the same file and remove only the temporary link before retrying. There is no backup, rollback, symlink migration, or deletion of retired files. Trust the checkout and same-user processes; do not change paths while installing.
 
 The editor uses the controlling terminal for input and output, even when agesecrets reports JSON to a file. `vi`, `vim`, and `nvim` skip user startup files and disable persistent undo, backup, swap, and modelines. Other editors get an `editor_unhardened` warning on stderr before launch and in the JSON report when requested. They are trusted to avoid persisting plaintext. Editing authenticates all existing targets before opening the first buffer.
 
@@ -95,6 +116,7 @@ classDiagram
         +Path path
         +Recipient[] recipients
         +bool armor
+        +InstallTarget install
         +validate_write()
     }
     class AgeHeader {

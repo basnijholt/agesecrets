@@ -21,16 +21,7 @@ Run the commands below from a trusted Git checkout. If using `nix run`, replace 
 agesecrets init --no-op           # Pick and confirm a passphrase.
 ```
 
-For a new repo, start with a `secrets.nix` like this after `init`:
-
-```nix
-{
-  "secrets/app/token.age".publicKeys = [ (builtins.readFile ./recipients/personal.txt) ];
-  "secrets/app/config.age".publicKeys = [ (builtins.readFile ./recipients/personal.txt) ];
-}
-```
-
-Or use `secrets.toml` to manage the same files without Nix:
+For a new repository, start with `secrets.toml` after `init` (no Nix needed):
 
 ```toml
 [files."secrets/app/token.age"]
@@ -38,6 +29,15 @@ recipients = [{ file = "recipients/personal.txt" }]
 
 [files."secrets/app/config.age"]
 recipients = [{ file = "recipients/personal.txt" }]
+```
+
+Or keep using agenix rules in `secrets.nix`:
+
+```nix
+{
+  "secrets/app/token.age".publicKeys = [ (builtins.readFile ./recipients/personal.txt) ];
+  "secrets/app/config.age".publicKeys = [ (builtins.readFile ./recipients/personal.txt) ];
+}
 ```
 
 Then check the setup and write your first secrets:

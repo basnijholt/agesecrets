@@ -18,7 +18,14 @@ from .recipients import PQ_KINDS, Recipient, mixes_pq, parse_recipient
 if TYPE_CHECKING:
     from .config import RepoConfig
 
-__all__ = ["Rule", "evaluate_rules", "is_toml_rules", "nix_command", "select_rules"]
+__all__ = [
+    "InstallTarget",
+    "Rule",
+    "evaluate_rules",
+    "is_toml_rules",
+    "nix_command",
+    "select_rules",
+]
 
 _EXPRESSION = (
     "{ rulesFile }: builtins.mapAttrs "
@@ -55,6 +62,16 @@ _TomlTree: TypeAlias = tuple["str | _TomlTree", ...]
 
 
 @dataclass(frozen=True, slots=True)
+class InstallTarget:
+    """An opt-in home-relative destination and optional rules-side companion."""
+
+    path: Path
+    mode: int
+    preserve: bool
+    public_key: Path | None
+
+
+@dataclass(frozen=True, slots=True)
 class Rule:
     """A ciphertext path and the validated public inputs that govern writes."""
 
@@ -63,6 +80,7 @@ class Rule:
     recipients: tuple[Recipient, ...]
     armor: bool = False
     issues: tuple[str, ...] = ()
+    install: InstallTarget | None = None
 
     def validate_write(self, *, skip_empty: bool) -> None:
         """Refuse writes with invalid recipients or unacknowledged empty entries."""
@@ -84,7 +102,9 @@ class Rule:
             )
 
 
-def _rule(base: Path, name: str, value: object, *, require_pq: bool) -> Rule:
+def _rule(
+    base: Path, name: str, value: object, *, require_pq: bool, install: InstallTarget | None = None
+) -> Rule:
     path = safe_path(base, name)
     if path.suffix != ".age" or name != path.relative_to(base).as_posix():
         raise _invalid_rule("Rules must use canonical .age paths.")
@@ -95,7 +115,7 @@ def _rule(base: Path, name: str, value: object, *, require_pq: bool) -> Rule:
     if not isinstance(armor, bool):
         raise _invalid_rule("Rule armor must be boolean.")
     recipients, issues = _recipients(keys, require_pq=require_pq)
-    return Rule(name, path, recipients, armor, issues)
+    return Rule(name, path, recipients, armor, issues, install)
 
 
 def _recipients(keys: object, *, require_pq: bool) -> tuple[tuple[Recipient, ...], tuple[str, ...]]:
@@ -213,7 +233,54 @@ def _toml_leaves(tree: _TomlTree) -> Iterator[str]:
                 stack.append(iter(item))
 
 
-def _toml_rules(path: Path, base: Path, *, require_pq: bool) -> dict[str, Rule]:
+def _install_path(value: object) -> Path:
+    if not isinstance(value, str) or value.startswith("~") or value != value.strip():
+        raise _invalid_rule("Expected a relative install path.")
+    path = relative_path(value)
+    if path.as_posix() != value:
+        raise _invalid_rule("Install paths must be canonical.")
+    return path
+
+
+def _install_target(base: Path, value: dict[str, object]) -> InstallTarget | None:
+    if "path" not in value:
+        if value.keys() & {"mode", "preserve", "public_key"}:
+            raise _invalid_rule("Install options require a path.")
+        return None
+    path = _install_path(value["path"])
+    preserve = value.get("preserve", False)
+    if not isinstance(preserve, bool):
+        raise _invalid_rule("Rule preserve must be boolean.")
+    mode = value.get("mode", "0600" if preserve else "0400")
+    if not isinstance(mode, str) or mode not in {"0400", "0500", "0600"}:
+        raise _invalid_rule("Expected install mode 0400, 0500 or 0600 as a string.")
+    if preserve and mode != "0600":
+        raise _invalid_rule("Preserved files require mode 0600.")
+    public_key = None
+    if "public_key" in value:
+        if preserve:
+            raise _invalid_rule("Preserved files cannot have a public key companion.")
+        companion = _install_path(value["public_key"])
+        if not companion.is_relative_to("public") or companion.suffix != ".pub":
+            raise _invalid_rule("Expected a public/*.pub companion.")
+        public_key = safe_path(base, str(companion))
+    return InstallTarget(path, int(mode, 8), preserve, public_key)
+
+
+def _validate_group_keys(trees: dict[str, _TomlTree]) -> None:
+    # Every group has its own cached node. Visit direct leaves only, not subtrees.
+    try:
+        for tree in trees.values():
+            for item in tree:
+                if isinstance(item, str):
+                    parse_recipient(item)
+    except ValueError:
+        raise AgesecretsError(
+            "invalid_recipients", "A group contains an invalid recipient.", ExitCode.CHECK
+        ) from None
+
+
+def _toml_rules(path: Path, base: Path, *, require_pq: bool, for_install: bool) -> dict[str, Rule]:
     try:
         with path.open("rb") as stream:
             raw = tomllib.load(stream)
@@ -231,10 +298,19 @@ def _toml_rules(path: Path, base: Path, *, require_pq: bool) -> dict[str, Rule]:
     for group in groups:
         if group not in trees:
             _toml_tree([group], groups, trees, base, cache)
+    if for_install:
+        _validate_group_keys(trees)
 
     rules = {}
     for name, value in definitions.items():
-        if not isinstance(value, dict) or value.keys() - {"recipients", "armor"}:
+        if not isinstance(value, dict) or value.keys() - {
+            "recipients",
+            "armor",
+            "path",
+            "mode",
+            "preserve",
+            "public_key",
+        }:
             raise _invalid_rule("Malformed TOML file rule.")
         tree = _toml_tree(value.get("recipients"), groups, trees, base, cache)
         rules[name] = _rule(
@@ -242,6 +318,7 @@ def _toml_rules(path: Path, base: Path, *, require_pq: bool) -> dict[str, Rule]:
             name,
             {"publicKeys": _toml_leaves(tree), "armor": value.get("armor", False)},
             require_pq=require_pq,
+            install=_install_target(base, value),
         )
     return rules
 
@@ -286,7 +363,7 @@ def _nix_environment() -> dict[str, str]:
     return child
 
 
-def evaluate_rules(config: "RepoConfig") -> dict[str, Rule]:
+def evaluate_rules(config: "RepoConfig", *, for_install: bool = False) -> dict[str, Rule]:
     """Load TOML or evaluate Nix once, then validate the rule map."""
     rules = config.rules
     target = rules
@@ -299,7 +376,9 @@ def evaluate_rules(config: "RepoConfig") -> dict[str, Rule]:
     if config.rules_source is not None:
         target = target.resolve()
     if is_toml_rules(config.selected_rules):
-        return _toml_rules(target, rules.parent, require_pq=config.require_pq)
+        return _toml_rules(
+            target, rules.parent, require_pq=config.require_pq, for_install=for_install
+        )
     command = nix_command()
     search_path = ["-I", f"agesecrets-rules={rules.parent}"]
     if target.parent != rules.parent:
