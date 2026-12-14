@@ -77,7 +77,7 @@ Installation compares existing destinations and the explicit identity by device 
 
 ### Capture local edits (TOML only)
 
-`capture` (on `main`) selects rules with a `path` and a recipient matching the public key in `/etc/age/host-pq.pub` or `--host-recipient FILE`. Unlike `install`, `capture` uses `--identity FILE` only for decryption, not host selection. It uses the normal personal session and does not support `--sudo`.
+`capture` (agesecrets 0.4.0 or later) selects rules with a `path` and a recipient matching the public key in `/etc/age/host-pq.pub` or `--host-recipient FILE`. Unlike `install`, `capture` uses `--identity FILE` only for decryption, not host selection. It uses the normal personal session and does not support `--sudo`.
 
 With no paths, `capture` skips missing local files and `preserve = true` seeds. Explicitly requesting either is an error. Public companions are ignored. See the [capture workflow](commands.md#capture-local-edits).
 

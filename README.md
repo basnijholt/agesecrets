@@ -159,4 +159,4 @@ agesecrets install --dry-run \
 
 The dry run only reports counts. Review the paths in `secrets.toml` before dropping `--dry-run`. Installation can overwrite files and leaves **persistent plaintext** in your home directory.
 
-**[Capture local edits](https://basnijholt.github.io/agesecrets/commands/#capture-local-edits)** (`main`, not PyPI 0.3.0). If the laptop's token changed, review the rule, path and recipients first. `agesecrets capture --dry-run --host-recipient recipients/laptop.txt ~/.config/app/token` unlocks to compare without writing. Capture can't tell which copy is newer.
+**[Capture local edits](https://basnijholt.github.io/agesecrets/commands/#capture-local-edits)** (agesecrets 0.4.0 or later). If the laptop's token changed, review the rule, path and recipients first. `agesecrets capture --dry-run --host-recipient recipients/laptop.txt ~/.config/app/token` unlocks to compare without writing. Capture can't tell which copy is newer.

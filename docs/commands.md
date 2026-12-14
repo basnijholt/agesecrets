@@ -65,7 +65,7 @@ Without `--identity`, selection uses the regular file `/etc/age/host-pq.pub` (no
 
 ## Capture local edits
 
-`capture` is available on `main`, not in PyPI 0.3.0. It compares local bytes with the authenticated, decrypted repository copy. **It can't tell which side changed.** Pulling newer ciphertext and then capturing a stale local file can undo someone else's edit.
+`capture` requires agesecrets 0.4.0 or later. It compares local bytes with the authenticated, decrypted repository copy. **It can't tell which side changed.** Pulling newer ciphertext and then capturing a stale local file can undo someone else's edit.
 
 Pull **before** you start editing. Review the TOML rules, paths and recipients, then make sure your installed files are current. Never run `install` over unsaved local edits. If both sides changed, reconcile them privately before proceeding.
 
