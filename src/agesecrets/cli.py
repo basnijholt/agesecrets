@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import checks, install, operations
+from . import capture, checks, install, operations
 from .arguments import parse_args, split_argv
 from .config import RepoConfig, load_config
 from .errors import AgesecretsError, ExitCode
@@ -21,6 +21,7 @@ _COMMANDS: dict[str, "Callable[[RepoConfig, Namespace], Result | int]"] = {
     "set": operations.set_secrets,
     "rekey": operations.rekey,
     "install": install.install,
+    "capture": capture.capture,
     "decrypt": operations.decrypt,
     "git": operations.git,
     "diff": operations.git,

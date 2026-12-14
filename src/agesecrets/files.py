@@ -34,12 +34,35 @@ def private_file(path: Path) -> "Generator[BinaryIO, None, None]":
         yield stream
 
 
-def read_regular(path: Path) -> bytes:
+def require_unchanged(actual: os.stat_result | None, expected: os.stat_result | None) -> None:
+    """Fail closed on replacement, edits or permission changes since preflight."""
+    if actual is expected or (
+        actual is not None
+        and expected is not None
+        and os.path.samestat(actual, expected)
+        and actual.st_ctime_ns == expected.st_ctime_ns
+        and actual.st_mtime_ns == expected.st_mtime_ns
+        and actual.st_size == expected.st_size
+        and actual.st_mode == expected.st_mode
+        and actual.st_nlink == expected.st_nlink
+        and actual.st_uid == expected.st_uid
+    ):
+        return
+    raise AgesecretsError("unsafe_target", "A file changed during capture.", ExitCode.USAGE)
+
+
+def read_regular(path: Path, *, expected: os.stat_result | None = None) -> bytes:
     """Read a regular file without following a final symlink or blocking on a FIFO."""
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
             raise OSError
-        return stream.read()
+        if expected is not None:
+            require_unchanged(info, expected)
+        data = stream.read()
+        if expected is not None:
+            require_unchanged(os.fstat(stream.fileno()), expected)
+        return data
 
 
 def require_regular_target(path: Path) -> None:

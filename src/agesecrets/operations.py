@@ -52,7 +52,8 @@ def _preflight(rules: "list[Rule]", config: "RepoConfig") -> None:
         require_regular_target(rule.path)
 
 
-def _write(items: "list[tuple[Rule, bytes]]", lock: "Manifest") -> None:
+def write_batch(items: "list[tuple[Rule, bytes]]", lock: "Manifest") -> None:
+    """Encrypt the entire batch before staging ciphertexts and any manifest update."""
     if not items:
         return
     ciphertexts = [
@@ -81,7 +82,9 @@ def set_secrets(config: "RepoConfig", args: "Namespace") -> Result:
     lock = load_manifest(config)
     if not args.dry_run:
         age.require_age()
-        _write([(rule, source.read()) for rule, source in zip(targets, sources, strict=True)], lock)
+        write_batch(
+            [(rule, source.read()) for rule, source in zip(targets, sources, strict=True)], lock
+        )
     return _report(targets, dry_run=args.dry_run)
 
 
@@ -153,7 +156,7 @@ def rekey(config: "RepoConfig", args: "Namespace") -> Result:
             config, rules, allow_retired_identity=getattr(args, "identity", None) is not None
         ) as session:
             key = session.identity
-            _write([(rule, age.decrypt_bytes(rule.path, key)) for rule in targets], lock)
+            write_batch([(rule, age.decrypt_bytes(rule.path, key)) for rule in targets], lock)
     report = _report(targets, dry_run=args.dry_run)
     return Result(
         report.data | {"missing": missing, "changes": [change for change, _ in changes]},
@@ -229,7 +232,7 @@ def edit(config: "RepoConfig", args: "Namespace") -> Result:
                 after = read_regular(path)
             if after != before:
                 updates.append((rule, after))
-        _write(updates, lock)
+        write_batch(updates, lock)
         if updates and show_diff and _edit_diff(config.start, key, updates):
             warnings.append(CheckFinding("diff_failed", "Could not display the decrypted diff."))
     report = _report([rule for rule, _ in updates], dry_run=False)

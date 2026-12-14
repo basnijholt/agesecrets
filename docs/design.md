@@ -23,7 +23,7 @@ Wrapping `agenix` would inherit its limitations: [ryantm/agenix#366](https://git
 
 Only public metadata enters the lockfile: version 1, a `files` map keyed by repository-relative ciphertext path, SHA-256 of the **ciphertext bytes**, armor flag, and sorted SHA-256 prefixes (16 hex digits) of normalized public recipients. Nested rules share the repository's lockfile without colliding on local filenames. Rules outside the repository require lockfile opt-in to be disabled. Not even a hash of plaintext is safe to publish. Removing the opt-in file and setting disables the lockfile; inspection never creates it.
 
-`doctor` checks that existing managed ciphertexts have PQ recipient stanzas when PQ is required, and validates the repository-root lockfile. It warns (`no_lockfile`) if the lockfile is absent, except when the selected rules are external to the repository. `edit` rejects classical ciphertext before unlocking when PQ is required. To migrate classical ciphertexts, update the rules to PQ and use `rekey --identity OLD_KEY`; the old key must authenticate every selected ciphertext before anything is written. `rekey --stale-only` warns if no lockfile existed at startup, even when `--write-lock` will create one. When tracking is active or `--write-lock` is requested, it names skipped files with no trusted lockfile entry (including when the ciphertext digest has changed). Run `agesecrets rekey` without `--stale-only` to rekey those files, including for same-count rotations that header checks cannot see. Rekey reports recipient deltas only when the tracked digest matches the current ciphertext; otherwise it reports before/after stanza counts marked `untracked`. The JSON `data.changes` array includes `file`, `before`, `after`, `added`, and `removed`; unavailable counts are `null`. Dry runs report the same plan without unlocking or writing.
+`doctor` checks that existing managed ciphertexts have PQ recipient stanzas when PQ is required, and validates the repository-root lockfile. It warns (`no_lockfile`) if the lockfile is absent, except when the selected rules are external to the repository. `edit` rejects classical ciphertext before unlocking when PQ is required. To migrate classical ciphertexts, update the rules to PQ and use `rekey --identity OLD_KEY`; the old key must authenticate every selected ciphertext before anything is written. `rekey --stale-only` warns if no lockfile existed at startup, even when `--write-lock` will create one. When tracking is active or `--write-lock` is requested, it names skipped files with no trusted lockfile entry (including when the ciphertext digest has changed). Run `agesecrets rekey` without `--stale-only` to rekey those files, including for same-count rotations that header checks cannot see. Rekey reports recipient deltas only when the tracked digest matches the current ciphertext; otherwise it reports before/after stanza counts marked `untracked`. The JSON `data.changes` array includes `file`, `before`, `after`, `added`, and `removed`; unavailable counts are `null`. `rekey --dry-run` reports the same plan without unlocking or writing.
 <!-- SECTION:checks:END -->
 
 <!-- SECTION:configuration:START -->
@@ -62,7 +62,7 @@ Unused groups are checked structurally without being expanded. `install` also va
 
 ### Host installation (TOML only)
 
-Only `install` uses the following optional file fields. The same parser validates their syntax for all commands. If Nix wins discovery, use `--rules secrets.toml` explicitly.
+`install` uses the following optional file fields. `capture` uses `path` and `preserve` to select local files. The same parser validates their syntax for all commands. If Nix wins discovery, use `--rules secrets.toml` explicitly.
 
 | Field | Meaning |
 |---|---|
@@ -75,13 +75,21 @@ Only `install` uses the following optional file fields. The same parser validate
 
 Installation compares existing destinations and the explicit identity by device and inode. It also checks destination names, public companions and their ancestors against each other, the identity, repository and rules directory using Unicode normalization and case folding. This deliberately rejects some distinct paths on case-sensitive filesystems, such as `token` and `Token`, even before either file exists.
 
-`--dry-run` checks the public plan without decryption, sudo or writes. It cannot prove authenticity or access to the system private key. The JSON `data` fields are `dry_run`, `files` (outputs to write or written, including companions) and `preserved` (seeds whose contents are kept). No filenames or decrypted bytes are reported.
+`install --dry-run` checks the public plan without decryption, sudo or writes. It cannot prove authenticity or access to the system private key. The JSON `data` fields are `dry_run`, `files` (outputs to write or written, including companions) and `preserved` (seeds whose contents are kept). No filenames or decrypted bytes are reported.
+
+### Capture local edits (TOML only)
+
+`capture` (on `main`) selects rules with a `path` and a recipient matching the public key in `/etc/age/host-pq.pub` or `--host-recipient FILE`. Unlike `install`, `capture` uses `--identity FILE` only for decryption, not host selection. It uses the normal personal session and does not support `--sudo`.
+
+With no paths, `capture` skips missing local files and `preserve = true` seeds. Explicitly requesting either is an error. Public companions are ignored. See the [capture workflow](commands.md#capture-local-edits).
 <!-- SECTION:configuration:END -->
 
 <!-- SECTION:trust:START -->
 ## Lifecycle and trust
 
-Unlock is lazy. `set`, `status`, `doctor`, and dry runs never unlock. 1Password calls run in detached process groups killed together on timeout or interruption. Retrieval passes the document after `--` and receives the identity via a pipe; a successful but mismatched response is a hard error. `--no-input` suppresses that attempt entirely. SSH sessions also skip 1Password unless `op_over_ssh` is enabled. Passphrase operations require a controlling terminal and restore its settings on interruption. Caller-owned plaintext identities, including imports to `init`, must be owner-only regular files and are never removed by session cleanup.
+Unlock is lazy. `set`, `status` and `doctor` never unlock. The only dry run that can unlock is `capture --dry-run`: it needs to authenticate and decrypt the repository copy to compare bytes.
+
+1Password calls run in detached process groups killed together on timeout or interruption. Retrieval passes the document after `--` and receives the identity via a pipe; a successful but mismatched response is a hard error. `--no-input` suppresses that attempt entirely. SSH sessions also skip 1Password unless `op_over_ssh` is enabled. Passphrase operations require a controlling terminal and restore its settings on interruption. Caller-owned plaintext identities, including imports to `init`, must be owner-only regular files and are never removed by session cleanup.
 
 Session keys, init work files, and edit buffers go under a `0700` PID-tagged directory. `$XDG_RUNTIME_DIR` is preferred, with the platform temporary directory as fallback. Context exit, SIGINT unwinding, SIGTERM and SIGHUP trigger cleanup. Later sessions reap directories owned by the user whose recorded PID is dead, including edit and init residue. SIGKILL, system crashes, storage, swap, or backups are not secure-erasure scenarios. This is not protection from a compromised user account or machine.
 
@@ -90,6 +98,8 @@ Writes validate rule names and reject path traversal, absolute rule targets, and
 `install` runs as the destination user and refuses root. For a trusted system-managed plaintext host key, the default is unprivileged age with `/etc/age/host-pq.key`. Only `install --sudo` uses `/run/current-system/sw/bin/age` with that fixed key and ciphertext on stdin. It validates once with `sudo -v` unless `--no-input` is set, then uses `sudo -n` for each decryption. Unattended use needs noninteractive authorization. Never enable sudo output logging for decryption. Repository settings cannot select privileged arguments. `--sudo` and `--identity` are mutually exclusive.
 
 Installation rejects overlapping destinations, writes into the repository, unsafe parents, symlinks, and existing non-regular, foreign-owned or hard-linked targets. It authenticates all selected ciphertexts in memory before staging files beside their destinations or repairing seed permissions. Publication is atomic per file, not across the set. A crash can leave temporary files. If killed while publishing a seed, the temporary name can remain as an extra hard link. Verify both names refer to the same file and remove only the temporary link before retrying. There is no backup, rollback, symlink migration, or deletion of retired files. Trust the checkout and same-user processes; do not change paths while installing.
+
+**Review rules, paths and recipients before capture.** A rule can direct `capture` to read a sensitive home file and encrypt it for someone else. Capture encrypts changed files only to the rule's recipients, never modifies home files and reports neither plaintext nor plaintext hashes. A difference does not establish which copy is newer.
 
 The editor uses the controlling terminal for input and output, even when agesecrets reports JSON to a file. `vi`, `vim`, and `nvim` skip user startup files and disable persistent undo, backup, swap, and modelines. Other editors get an `editor_unhardened` warning on stderr before launch and in the JSON report when requested. They are trusted to avoid persisting plaintext. Editing authenticates all existing targets before opening the first buffer.
 

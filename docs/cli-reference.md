@@ -54,12 +54,12 @@ usage: agesecrets [-h] [--repo REPO] [--rules RULES] [--identity IDENTITY]
                   [--no-input] [--no-op] [--op-over-ssh] [--write-lock]
                   [--skip-empty-recipients] [--require-pq] [--no-require-pq]
                   [--version]
-                  {init,edit,set,rekey,install,decrypt,status,list,check,verify,doctor,diff,git,exec,shell} ...
+                  {init,edit,set,rekey,install,capture,decrypt,status,list,check,verify,doctor,diff,git,exec,shell} ...
 
 Unlock once. Manage post-quantum TOML or agenix secrets with age and Git.
 
 positional arguments:
-  {init,edit,set,rekey,install,decrypt,status,list,check,verify,doctor,diff,git,exec,shell}
+  {init,edit,set,rekey,install,capture,decrypt,status,list,check,verify,doctor,diff,git,exec,shell}
     init                Generate or import a PQ identity and create its passphrase
                         backup.
     edit                Edit one or more secrets after a single unlock.
@@ -68,6 +68,8 @@ positional arguments:
                         unlock.
     install             Install matching TOML secrets as persistent files under your
                         home directory.
+    capture             Encrypt changed home files for this host's existing TOML
+                        secrets.
     decrypt             Decrypt one secret to an explicit destination.
     status (list)       Inspect ciphertext shape and optional lockfile without
                         unlocking.
@@ -317,6 +319,50 @@ options:
   --dry-run            plan changes without mutating files
 
 Examples: agesecrets install --dry-run · agesecrets install --identity ./host.key
+```
+
+## `agesecrets capture`
+
+```text
+usage: agesecrets capture [-h] [--repo REPO] [--rules RULES] [--identity IDENTITY]
+                          [--recipient RECIPIENT] [--locked-key LOCKED_KEY]
+                          [--op-document OP_DOCUMENT] [--op-timeout OP_TIMEOUT]
+                          [--json] [--no-input] [--no-op] [--op-over-ssh]
+                          [--write-lock] [--require-pq] [--no-require-pq]
+                          [--host-recipient FILE] [--dry-run]
+                          [PATH ...]
+
+Encrypt changed home files for this host's existing TOML secrets.
+
+positional arguments:
+  PATH                  exact managed home files (default: all except preserved and
+                        missing files)
+
+options:
+  -h, --help            show this help message and exit
+  --repo REPO           start discovery from this directory instead of cwd
+  --rules RULES         explicit TOML rules file
+  --identity IDENTITY   explicit plaintext or passphrase-encrypted identity
+  --recipient RECIPIENT
+                        personal recipient file, relative to the repository
+  --locked-key LOCKED_KEY
+                        personal encrypted backup, relative to the repository
+  --op-document OP_DOCUMENT
+                        1Password document title or ID
+  --op-timeout OP_TIMEOUT
+                        1Password command timeout in seconds (default: 30)
+  --json                emit one versioned JSON result
+  --no-input            never attempt interactive authentication
+  --no-op               do not use the 1Password CLI
+  --op-over-ssh         allow the 1Password CLI during SSH sessions
+  --write-lock          enable the optional ciphertext drift manifest
+  --require-pq          require PQ recipients (default)
+  --no-require-pq       allow classical-only rules
+  --host-recipient FILE
+                        host public key for selection (default: /etc/age/host-pq.pub)
+  --dry-run             unlock once and compare without writing
+
+Examples: agesecrets capture --dry-run · agesecrets capture ~/.ssh/config
 ```
 
 ## `agesecrets decrypt`

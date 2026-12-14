@@ -60,7 +60,7 @@ Unused groups are checked structurally without being expanded. `install` also va
 
 ### Host installation (TOML only)
 
-Only `install` uses the following optional file fields. The same parser validates their syntax for all commands. If Nix wins discovery, use `--rules secrets.toml` explicitly.
+`install` uses the following optional file fields. `capture` uses `path` and `preserve` to select local files. The same parser validates their syntax for all commands. If Nix wins discovery, use `--rules secrets.toml` explicitly.
 
 | Field | Meaning |
 |---|---|
@@ -73,7 +73,13 @@ Only `install` uses the following optional file fields. The same parser validate
 
 Installation compares existing destinations and the explicit identity by device and inode. It also checks destination names, public companions and their ancestors against each other, the identity, repository and rules directory using Unicode normalization and case folding. This deliberately rejects some distinct paths on case-sensitive filesystems, such as `token` and `Token`, even before either file exists.
 
-`--dry-run` checks the public plan without decryption, sudo or writes. It cannot prove authenticity or access to the system private key. The JSON `data` fields are `dry_run`, `files` (outputs to write or written, including companions) and `preserved` (seeds whose contents are kept). No filenames or decrypted bytes are reported.
+`install --dry-run` checks the public plan without decryption, sudo or writes. It cannot prove authenticity or access to the system private key. The JSON `data` fields are `dry_run`, `files` (outputs to write or written, including companions) and `preserved` (seeds whose contents are kept). No filenames or decrypted bytes are reported.
+
+### Capture local edits (TOML only)
+
+`capture` (on `main`) selects rules with a `path` and a recipient matching the public key in `/etc/age/host-pq.pub` or `--host-recipient FILE`. Unlike `install`, `capture` uses `--identity FILE` only for decryption, not host selection. It uses the normal personal session and does not support `--sudo`.
+
+With no paths, `capture` skips missing local files and `preserve = true` seeds. Explicitly requesting either is an error. Public companions are ignored. See the [capture workflow](commands.md#capture-local-edits).
 
 ## What the checks prove
 
@@ -87,6 +93,6 @@ Installation compares existing destinations and the explicit identity by device 
 
 Only public metadata enters the lockfile: version 1, a `files` map keyed by repository-relative ciphertext path, SHA-256 of the **ciphertext bytes**, armor flag, and sorted SHA-256 prefixes (16 hex digits) of normalized public recipients. Nested rules share the repository's lockfile without colliding on local filenames. Rules outside the repository require lockfile opt-in to be disabled. Not even a hash of plaintext is safe to publish. Removing the opt-in file and setting disables the lockfile; inspection never creates it.
 
-`doctor` checks that existing managed ciphertexts have PQ recipient stanzas when PQ is required, and validates the repository-root lockfile. It warns (`no_lockfile`) if the lockfile is absent, except when the selected rules are external to the repository. `edit` rejects classical ciphertext before unlocking when PQ is required. To migrate classical ciphertexts, update the rules to PQ and use `rekey --identity OLD_KEY`; the old key must authenticate every selected ciphertext before anything is written. `rekey --stale-only` warns if no lockfile existed at startup, even when `--write-lock` will create one. When tracking is active or `--write-lock` is requested, it names skipped files with no trusted lockfile entry (including when the ciphertext digest has changed). Run `agesecrets rekey` without `--stale-only` to rekey those files, including for same-count rotations that header checks cannot see. Rekey reports recipient deltas only when the tracked digest matches the current ciphertext; otherwise it reports before/after stanza counts marked `untracked`. The JSON `data.changes` array includes `file`, `before`, `after`, `added`, and `removed`; unavailable counts are `null`. Dry runs report the same plan without unlocking or writing.
+`doctor` checks that existing managed ciphertexts have PQ recipient stanzas when PQ is required, and validates the repository-root lockfile. It warns (`no_lockfile`) if the lockfile is absent, except when the selected rules are external to the repository. `edit` rejects classical ciphertext before unlocking when PQ is required. To migrate classical ciphertexts, update the rules to PQ and use `rekey --identity OLD_KEY`; the old key must authenticate every selected ciphertext before anything is written. `rekey --stale-only` warns if no lockfile existed at startup, even when `--write-lock` will create one. When tracking is active or `--write-lock` is requested, it names skipped files with no trusted lockfile entry (including when the ciphertext digest has changed). Run `agesecrets rekey` without `--stale-only` to rekey those files, including for same-count rotations that header checks cannot see. Rekey reports recipient deltas only when the tracked digest matches the current ciphertext; otherwise it reports before/after stanza counts marked `untracked`. The JSON `data.changes` array includes `file`, `before`, `after`, `added`, and `removed`; unavailable counts are `null`. `rekey --dry-run` reports the same plan without unlocking or writing.
 
 <!-- OUTPUT:END -->

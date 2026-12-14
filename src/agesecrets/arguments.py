@@ -30,7 +30,7 @@ _FLAGS = {
     "-h",
 }
 _ALIASES = {"list": "status", "verify": "check"}
-_STRUCTURED = {"init", "edit", "set", "rekey", "install", "status", "check", "doctor"}
+_STRUCTURED = {"init", "edit", "set", "rekey", "install", "capture", "status", "check", "doctor"}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -47,13 +47,16 @@ class _Parser(argparse.ArgumentParser):
 _INSTALL_OPTIONS = {"repo", "rules", "identity", "no_input", "no_op", "require_pq", "json"}
 
 
-def _globals(*, install: bool = False) -> _Parser:
+def _globals(command: str = "") -> _Parser:
+    install = command == "install"
     parser = _Parser(add_help=False, argument_default=argparse.SUPPRESS)
     for flag, help_text in (
         ("--repo", "start discovery from this directory instead of cwd"),
         (
             "--rules",
-            "explicit TOML rules file" if install else "explicit rules file (.nix or .toml)",
+            "explicit TOML rules file"
+            if install or command == "capture"
+            else "explicit rules file (.nix or .toml)",
         ),
         (
             "--identity",
@@ -77,6 +80,8 @@ def _globals(*, install: bool = False) -> _Parser:
         ("--skip-empty-recipients", "skip blank recipient entries on writes"),
         ("--require-pq", "require PQ recipients (default)"),
     ):
+        if command == "capture" and flag == "--skip-empty-recipients":
+            continue
         if not install or flag[2:].replace("-", "_") in _INSTALL_OPTIONS:
             parser.add_argument(flag, action="store_true", help=help_text)
     parser.add_argument(
@@ -107,7 +112,7 @@ def _parser() -> argparse.ArgumentParser:
         return subs.add_parser(
             name,
             aliases=list(aliases),
-            parents=[_globals(install=True) if name == "install" else common],
+            parents=[_globals(name) if name in {"install", "capture"} else common],
             allow_abbrev=False,
             help=description,
             description=description,
@@ -173,6 +178,30 @@ def _parser() -> argparse.ArgumentParser:
     )
     install.add_argument(
         "--sudo", action="store_true", help="use sudo only for age with /etc/age/host-pq.key"
+    )
+
+    capture = sub(
+        "capture",
+        "Encrypt changed home files for this host's existing TOML secrets.",
+        "agesecrets capture --dry-run · agesecrets capture ~/.ssh/config",
+    )
+    capture.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        type=Path,
+        help="exact managed home files (default: all except preserved and missing files)",
+    )
+    capture.add_argument(
+        "--host-recipient",
+        type=Path,
+        metavar="FILE",
+        help="host public key for selection (default: /etc/age/host-pq.pub)",
+    )
+    capture.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="unlock once and compare without writing",
     )
 
     for item in (init, edit, writer, rekey, install):
@@ -263,6 +292,14 @@ def parse_args(prefix: list[str], child: list[str]) -> argparse.Namespace:
     args = _parser().parse_args(prefix)
     args.command = _ALIASES.get(args.command, args.command)
     args.json = getattr(args, "json", False)
+    if args.command == "capture" and (
+        hasattr(args, "skip_empty_recipients")
+        or sum(arg.partition("=")[0] == "--identity" for arg in prefix) > 1
+        or sum(arg.partition("=")[0] == "--host-recipient" for arg in prefix) > 1
+    ):
+        raise AgesecretsError(
+            "arguments", "Incompatible capture options. See capture --help.", ExitCode.USAGE
+        )
     if args.command == "install" and (
         vars(args).keys() - _INSTALL_OPTIONS - {"command", "sudo", "dry_run"}
         or (args.sudo and hasattr(args, "identity"))

@@ -1,4 +1,4 @@
-"""Install only this host's opt-in TOML rules, never using a personal unlock."""
+"""Plan host-selected TOML files and install without a personal unlock."""
 
 import os
 import signal
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from argparse import Namespace
 
     from .config import RepoConfig
+    from .rules import Rule
 
 _HOST_PUBLIC = Path("/etc/age/host-pq.pub")
 _HOST_KEY = Path("/etc/age/host-pq.key")
@@ -38,14 +39,29 @@ class _Output:
     public: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class HostPlan:
+    """Host-selected home paths, including seeds and companions for alias checks."""
+
+    home: Path
+    rules: "dict[str, Rule]"
+    outputs: list[_Output]
+    existing: dict[Path, os.stat_result]
+    protected: list[Path]
+
+
+def _public_recipient(path: Path, option: str) -> str:
+    try:
+        return parse_recipient(files.read_regular(path).decode()).text
+    except (OSError, ValueError):
+        raise AgesecretsError(
+            "invalid_host", f"Cannot read the host recipient. Use {option}.", ExitCode.AUTH
+        ) from None
+
+
 def _host_recipient(identity: Path | None) -> str:
     if identity is None:
-        try:
-            return parse_recipient(files.read_regular(_HOST_PUBLIC).decode()).text
-        except (OSError, ValueError):
-            raise AgesecretsError(
-                "invalid_host", "Cannot read the host recipient. Use --identity.", ExitCode.AUTH
-            ) from None
+        return _public_recipient(_HOST_PUBLIC, "--identity")
     if any(parent.is_symlink() for parent in identity.parents):
         raise _unsafe()
     files.require_private_identity(identity)
@@ -70,7 +86,8 @@ def _unsafe() -> AgesecretsError:
     return AgesecretsError("unsafe_target", "Unsafe install destination or source.", ExitCode.USAGE)
 
 
-def _target_info(home: Path, path: Path, *, create: bool = False) -> os.stat_result | None:
+def target_info(home: Path, path: Path, *, create: bool = False) -> os.stat_result | None:
+    """Validate a home path and return metadata for an existing owned file."""
     directory = home
     for part in (".", *path.parent.relative_to(home).parts):
         directory /= part
@@ -91,21 +108,22 @@ def _target_info(home: Path, path: Path, *, create: bool = False) -> os.stat_res
         info = path.lstat()
     except FileNotFoundError:
         return None
-    _require_owned_file(info)
+    require_owned_file(info)
     return info
 
 
-def _require_owned_file(info: os.stat_result) -> None:
+def require_owned_file(info: os.stat_result) -> None:
+    """Require one link to a regular file owned by the current user."""
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
         raise _unsafe()
 
 
 def _secure_seed(home: Path, path: Path) -> None:
-    _target_info(home, path)
+    target_info(home, path)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
-        _require_owned_file(info)
+        require_owned_file(info)
         if stat.S_IMODE(info.st_mode) != _SEED_MODE:
             os.fchmod(fd, _SEED_MODE)
     finally:
@@ -117,42 +135,43 @@ def _portable(path: Path) -> Path:
     return Path(unicodedata.normalize("NFD", str(path.resolve())).casefold())
 
 
-def _check_paths(outputs: list[_Output], protected: list[Path]) -> None:
-    targets = {_portable(o.path) for o in outputs}
+def check_paths(paths: list[Path], protected: list[Path]) -> None:
+    """Reject portable aliases and overlaps with any protected path."""
+    targets = {_portable(path) for path in paths}
     blocked = {_portable(path) for path in protected}
     if (
-        len(targets) != len(outputs)
+        len(targets) != len(paths)
         or any(path.is_relative_to(root) for path in targets for root in blocked)
         or any(parent in targets for path in targets | blocked for parent in path.parents)
     ):
         raise _unsafe()
 
 
-def _existing_seeds(home: Path, outputs: list[_Output], identity: Path | None) -> set[Path]:
-    # Compare existing files by device/inode (samefile), independently of spelling.
+def check_inodes(existing: dict[Path, os.stat_result], protected: list[Path]) -> None:
+    """Compare existing files by device/inode, independently of spelling."""
     seen = set()
-    if identity is not None:
-        key = identity.lstat()
-        seen.add((key.st_dev, key.st_ino))
-    seeds = set()
-    for output in outputs:
-        info = _target_info(home, output.path)
-        if info is None:
-            continue
+    for path in protected:
+        if path.exists():
+            info = path.lstat()
+            seen.add((info.st_dev, info.st_ino))
+    for info in existing.values():
         inode = (info.st_dev, info.st_ino)
         if inode in seen:
             raise _unsafe()
         seen.add(inode)
-        if output.preserve:
-            seeds.add(output.path)
-    return seeds
 
 
-def _plan(config: "RepoConfig", home: Path) -> list[_Output]:
+def _host_home(config: "RepoConfig", command: str) -> Path:
+    if os.geteuid() == 0:
+        raise AgesecretsError("root", f"Run {command} as a regular user.", ExitCode.USAGE)
+    try:
+        home = Path.home()
+    except RuntimeError:
+        raise _unsafe() from None
     rules = config.selected_rules
     if rules is None or not is_toml_rules(rules):
         raise AgesecretsError(
-            "install_rules", "Install requires a TOML rules file.", ExitCode.USAGE
+            f"{command}_rules", f"{command.title()} requires a TOML rules file.", ExitCode.USAGE
         )
     if (
         not home.is_absolute()
@@ -160,29 +179,54 @@ def _plan(config: "RepoConfig", home: Path) -> list[_Output]:
         or any(part.is_symlink() for path in (home, rules) for part in (path, *path.parents))
     ):
         raise _unsafe()
-    recipient = _host_recipient(config.identity)
+    return home
+
+
+def host_plan(config: "RepoConfig", args: "Namespace") -> HostPlan:
+    """Select the same opt-in rules for both directions, independent of personal access."""
+    home = _host_home(config, args.command)
+    capture = args.command == "capture"
+    protected = [config.identity] if config.identity is not None else []
+    if capture:
+        public_key = config.start / args.host_recipient if args.host_recipient else _HOST_PUBLIC
+        # Like install, trust system parents of the default (e.g. /etc on macOS).
+        if args.host_recipient is not None and any(p.is_symlink() for p in public_key.parents):
+            raise _unsafe()
+        recipient = _public_recipient(public_key, "--host-recipient")
+        protected.extend(p for p in (public_key, config.locked_key, config.recipient) if p)
+    else:
+        recipient = _host_recipient(config.identity)
+    rules = evaluate_rules(config, for_install=True)
     outputs = []
-    for rule in evaluate_rules(config, for_install=True).values():
+    for rule in rules.values():
         target = rule.install
         if target is None or not any(r.text == recipient for r in rule.recipients):
             continue
-        rule.validate_write(skip_empty=False)
-        if issue := header_issue(rule, require_pq=config.require_pq, check_shape=True):
-            raise AgesecretsError(issue, "Missing or invalid install ciphertext.", ExitCode.CHECK)
+        # Capture validates only the selected, non-preserved files that exist at home.
+        if not capture:
+            rule.validate_write(skip_empty=False)
+            if issue := header_issue(rule, require_pq=config.require_pq, check_shape=True):
+                raise AgesecretsError(
+                    issue, "Missing or invalid install ciphertext.", ExitCode.CHECK
+                )
         path = safe_path(home, str(target.path))
         outputs.append(_Output(path, rule.path, target.mode, target.preserve))
         if target.public_key is not None:
-            if not target.public_key.is_file() or target.public_key.lstat().st_nlink != 1:
+            if not capture and (
+                not target.public_key.is_file() or target.public_key.lstat().st_nlink != 1
+            ):
                 raise _unsafe()
             public = safe_path(home, f"{target.path}.pub")
             outputs.append(_Output(public, target.public_key, 0o644, public=True))
     if not outputs:
-        raise AgesecretsError("no_targets", "No install rules match this host.", ExitCode.CHECK)
-    protected = [config.root, rules.parent]
-    if config.identity is not None:
-        protected.append(config.identity)
-    _check_paths(outputs, protected)
-    return outputs
+        raise AgesecretsError(
+            "no_targets", f"No {args.command} rules match this host.", ExitCode.CHECK
+        )
+    assert config.rules is not None  # noqa: S101
+    check_paths([o.path for o in outputs], [config.root, config.rules.parent, *protected])
+    existing = {o.path: info for o in outputs if (info := target_info(home, o.path)) is not None}
+    check_inodes(existing, protected)
+    return HostPlan(home, rules, outputs, existing, protected)
 
 
 def _decrypt_command(config: "RepoConfig", *, sudo: bool) -> list[str]:
@@ -227,12 +271,12 @@ def _publish(home: Path, contents: dict[_Output, bytes], existing: set[Path]) ->
         for output, data in contents.items():
             if output.path in existing:
                 continue
-            _target_info(home, output.path, create=True)
+            target_info(home, output.path, create=True)
             staged[output] = stack.enter_context(files.staged_file(output.path, data, output.mode))
         for path in existing:
             _secure_seed(home, path)
         for output, temp in staged.items():
-            _target_info(home, output.path)
+            target_info(home, output.path)
             if output.preserve:
                 try:
                     os.link(temp, output.path)
@@ -248,14 +292,9 @@ def _publish(home: Path, contents: dict[_Output, bytes], existing: set[Path]) ->
 
 def install(config: "RepoConfig", args: "Namespace") -> Result:
     """Preflight the host plan, authenticate all inputs, then publish per file."""
-    if os.geteuid() == 0:
-        raise AgesecretsError("root", "Run install as a regular user.", ExitCode.USAGE)
-    try:
-        home = Path.home()
-    except RuntimeError:
-        raise _unsafe() from None
-    outputs = _plan(config, home)
-    existing = _existing_seeds(home, outputs, config.identity)
+    plan = host_plan(config, args)
+    home, outputs = plan.home, plan.outputs
+    existing = {o.path for o in outputs if o.preserve and o.path in plan.existing}
     preserved = len(existing)
     if not args.dry_run:
         command = _decrypt_command(config, sudo=args.sudo)

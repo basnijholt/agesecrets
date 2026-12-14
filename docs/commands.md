@@ -11,6 +11,7 @@ icon: lucide/terminal
 | `edit NAME [NAME ...]` | 1 | Edit files with `$VISUAL` / `$EDITOR`. `vi`, Vim, and Neovim start without user config or persistent history; other editors get a warning. `--no-diff` suppresses the final decrypted diff. |
 | `rekey [NAME ...]` | 1 | Rotate existing ciphertexts to their current rules and report recipient changes per file. `--stale-only` limits writes to detected drift and warns about skipped unverified ciphertexts. |
 | `install` | 0 personal | Install only opted-in TOML secrets for one host as persistent plaintext under your home directory. |
+| `capture [PATH ...]` | 0–1 | Encrypt changes from installed files back into the repository. Even `--dry-run` unlocks for comparison. |
 | `decrypt NAME --stdout` or `decrypt NAME -o FILE` | 1 | Explicitly release plaintext. File output must be new, is owner-only, and cannot target a managed ciphertext. |
 | `diff [GIT_ARGS...]` / `git [GIT_ARGS...]` | 0–1 | Decrypted textconv only for `diff` or `git diff/log/show/blame/grep`. Decrypted diffs reject `--output`. Other Git commands, including `commit -v`, do not unlock. No textconv cache. |
 | `status` / `list` | 0 | Inspect public shape and optional lockfile drift. |
@@ -18,7 +19,7 @@ icon: lucide/terminal
 | `doctor` | 0 | Diagnose dependencies, Git config, rules, recipients, and ciphertext headers. Warns when no lockfile is present at the repository root. |
 | `exec -- CMD [ARGS...]` / `shell` | 1 | Reuse an unlocked identity in a command tree or an interactive shell. |
 
-Use `agesecrets COMMAND --help` for examples and flags. `init`, `edit`, `set`, `rekey`, and `install` support `--dry-run`. Targets accept exact rule paths, the `secrets/NAME.age` shortcut, or a unique suffix. Rule paths are relative to the rules file.
+Use `agesecrets COMMAND --help` for examples and flags. `init`, `edit`, `set`, `rekey`, `install`, and `capture` support `--dry-run`. `NAME` accepts an exact rule path, the `secrets/NAME.age` shortcut, or a unique suffix. Rule paths are relative to the rules file. `capture` takes local paths instead.
 
 ## Install secrets on one host
 
@@ -61,6 +62,35 @@ Without `--identity`, selection uses the regular file `/etc/age/host-pq.pub` (no
 - `mode` defaults to `"0400"`; `"0500"` and `"0600"` are also allowed.
 - `preserve = true` seeds a file only when absent and enforces `0600` without replacing existing contents. It cannot be combined with `public_key`.
 - An optional `public_key = "public/ssh/app.pub"` copies that public file to `path` plus `.pub` with mode `0644`.
+
+## Capture local edits
+
+`capture` is available on `main`, not in PyPI 0.3.0. It compares local bytes with the authenticated, decrypted repository copy. **It can't tell which side changed.** Pulling newer ciphertext and then capturing a stale local file can undo someone else's edit.
+
+Pull **before** you start editing. Review the TOML rules, paths and recipients, then make sure your installed files are current. Never run `install` over unsaved local edits. If both sides changed, reconcile them privately before proceeding.
+
+Only TOML rules with a `path` and this host's public recipient qualify. The default is `/etc/age/host-pq.pub`. For the laptop above, use `--host-recipient` with its verified public key. Comparison uses one personal unlock per command, even in a dry run. `--identity FILE` supplies the decryption key, not the host selector. There is no `--sudo`.
+
+Relative `PATH` arguments always start at your current working directory. A relative `--host-recipient FILE` starts at `--repo` (or `AGESECRETS_REPO`), defaulting to your current working directory.
+
+Suppose you replaced the laptop token. Before capture, verify that everyone on the rule should receive it. Prefer an explicit path:
+
+```sh
+agesecrets capture --host-recipient recipients/laptop.txt --dry-run ~/.config/app/token
+agesecrets capture --host-recipient recipients/laptop.txt ~/.config/app/token
+```
+
+Capture encrypts only changed files to their current rule recipients. It leaves home files untouched and never stages, commits or pushes. Review the **plaintext diff in a private terminal**. Stage only the intended ciphertext and any corresponding `agesecrets.lock.json` update:
+
+```sh
+agesecrets diff -- secrets/app/token.age
+git add -- secrets/app/token.age
+agesecrets diff --cached
+```
+
+If the staged changes look right, run `git commit`.
+
+Pass one or more installed paths, for example `agesecrets capture ~/.ssh/config` if mapped. With no paths, `agesecrets capture` encrypts all eligible changes, skipping missing local files and `preserve = true` seeds. Naming either explicitly is an error. Capture ignores public companions. Add `--json` for structured results. Neither output format includes plaintext or plaintext hashes.
 
 ## Automation
 
